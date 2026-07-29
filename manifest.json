@@ -24,7 +24,9 @@
             "*://www.youtube.com/*",
             "*://m.youtube.com/*"
         ],
-        "js": ["content.js"]
+        "js": ["content.js"],
+        "css": ["blocker.css"],
+        "run_at": "document_start"
       }
     ]
   }

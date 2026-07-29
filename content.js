@@ -29,6 +29,17 @@
     //used to see how meny times we have loopped with a ad active
     let adLoop = 0;
 
+    //which step of the ad center flow we are on (see adCenterSteps)
+    let adCenterStep = 0;
+
+    //the "Block ad" flow, in order. One click per loop, each button only once.
+    const adCenterSteps = [
+        '.ytp-ad-button-icon',              // open the ad center
+        '[label="Block ad"]',
+        '.Eddif [label="CONTINUE"] button', // confirm
+        '.zBmRhe-Bz112c'                    // close the ad center
+    ];
+
     let hasIgnoredUpdate = false;
 
     //Set everything up here
@@ -105,21 +116,20 @@
 
                 // If we tried 10 times we can assume it won't work this time (This stops the weird pause/freeze on the ads)
 
-                if(adLoop < 10){
-                    const openAdCenterButton = document.querySelector('.ytp-ad-button-icon');
-                    openAdCenterButton?.click();
-
-                    const blockAdButton = document.querySelector('[label="Block ad"]');
-                    blockAdButton?.click();
-
-                    const blockAdButtonConfirm = document.querySelector('.Eddif [label="CONTINUE"] button');
-                    blockAdButtonConfirm?.click();
-
-                    const closeAdCenterButton = document.querySelector('.zBmRhe-Bz112c');
-                    closeAdCenterButton?.click();
-                }
-                else{
+                if(adLoop >= 10){
                     if (video) video.play();
+                }
+                // Walk the flow one step per loop instead of clicking every button
+                // every 50ms. Re-clicking "open ad center" on each pass is what made
+                // the panel flash open and shut over and over.
+                else if(adCenterStep < adCenterSteps.length){
+                    const nextButton = document.querySelector(adCenterSteps[adCenterStep]);
+
+                    // Step isn't on screen yet, try again on the next loop
+                    if (nextButton) {
+                        nextButton.click();
+                        adCenterStep = adCenterStep + 1;
+                    }
                 }
 
               var popupContainer = document.querySelector('body > ytd-app > ytd-popup-container > tp-yt-paper-dialog');
@@ -134,31 +144,48 @@
                 log("Found Ad");
 
 
-                const skipButtons = ['ytp-ad-skip-button-container', 'ytp-ad-skip-button-modern', '.videoAdUiSkipButton', '.ytp-ad-skip-button', '.ytp-ad-skip-button-modern', '.ytp-ad-skip-button', '.ytp-ad-skip-button-slot' ];
+                // The real skip button. Clicking this ends the ad instantly, so if it
+                // works we can leave the video alone entirely.
+                const skipButtons = ['.ytp-ad-skip-button-modern', '.ytp-ad-skip-button', '.videoAdUiSkipButton'];
+
+                // The slot/container around it. These are on the page during the
+                // un-skippable countdown too, so clicking one is not a real skip.
+                const skipButtonContainers = ['.ytp-ad-skip-button-container', '.ytp-ad-skip-button-slot'];
+
+                let skipped = false;
+
+                skipButtons.forEach(selector => {
+                    document.querySelectorAll(selector).forEach(element => {
+                        // offsetParent is null while the button is still hidden behind
+                        // the countdown, and clicking it then does nothing.
+                        if (element.offsetParent === null) return;
+
+                        element.click();
+                        skipped = true;
+                    });
+                });
+
+                skipButtonContainers.forEach(selector => {
+                    document.querySelectorAll(selector).forEach(element => {
+                        element.click();
+                    });
+                });
 
                 // Add a little bit of obfuscation when skipping to the end of the video.
-                if (video){
+                if (video && !skipped){
 
                     video.playbackRate = 10;
                     video.volume = 0;
-
-                    // Iterate through the array of selectors
-                    skipButtons.forEach(selector => {
-                        // Select all elements matching the current selector
-                        const elements = document.querySelectorAll(selector);
-
-                        // Check if any elements were found
-                        if (elements && elements.length > 0) {
-                          // Iterate through the selected elements and click
-                          elements.forEach(element => {
-                            element?.click();
-                          });
-                        }
-                    });
                     video.play();
 
-                    let randomNumber = Math.random() * (0.5 - 0.1) + 0.1;
-                    video.currentTime = video.duration + randomNumber || 0;
+                    // duration is NaN until the ad's own metadata loads. The old code
+                    // read `video.duration + randomNumber || 0`, which parses as
+                    // `(video.duration + randomNumber) || 0` and so seeks back to 0 on
+                    // NaN, restarting the ad on every loop instead of ending it.
+                    if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration) {
+                        const randomNumber = Math.random() * (0.5 - 0.1) + 0.1;
+                        video.currentTime = video.duration + randomNumber;
+                    }
                 }
 
                 log("skipped Ad (✔️)");
@@ -183,6 +210,9 @@
 
                     //set ad loop back to the defualt
                     adLoop = 0;
+
+                    //next ad gets a fresh run at the ad center flow
+                    adCenterStep = 0;
                 }
                 else{
                     if(video) videoPlayback = video.playbackRate;
@@ -197,39 +227,10 @@
     //removes ads on the page (not video player ads)
     function removePageAds(){
 
+        // The hiding rules now live in blocker.css, which the manifest injects at
+        // document_start. Building them here appended a fresh <style> on every SPA
+        // navigation and only ran after the ads had already painted.
         const sponsor = document.querySelectorAll("div#player-ads.style-scope.ytd-watch-flexy, div#panels.style-scope.ytd-watch-flexy");
-        const style = document.createElement('style');
-
-        style.textContent = `
-            ytd-action-companion-ad-renderer,
-            ytd-display-ad-renderer,
-            ytd-video-masthead-ad-advertiser-info-renderer,
-            ytd-video-masthead-ad-primary-video-renderer,
-            ytd-in-feed-ad-layout-renderer,
-            ytd-ad-slot-renderer,
-            yt-about-this-ad-renderer,
-            yt-mealbar-promo-renderer,
-            ytd-statement-banner-renderer,
-            ytd-ad-slot-renderer,
-            ytd-in-feed-ad-layout-renderer,
-            ytd-banner-promo-renderer-background
-            statement-banner-style-type-compact,
-            .ytd-video-masthead-ad-v3-renderer,
-            div#root.style-scope.ytd-display-ad-renderer.yt-simple-endpoint,
-            div#sparkles-container.style-scope.ytd-promoted-sparkles-web-renderer,
-            div#main-container.style-scope.ytd-promoted-video-renderer,
-            div#player-ads.style-scope.ytd-watch-flexy,
-            ad-slot-renderer,
-            ytm-promoted-sparkles-web-renderer,
-            masthead-ad,
-            tp-yt-iron-overlay-backdrop,
-
-            #masthead-ad {
-                display: none !important;
-            }
-        `;
-
-        document.head.appendChild(style);
 
         sponsor?.forEach((element) => {
              if (element.getAttribute("id") === "rendering-content") {
